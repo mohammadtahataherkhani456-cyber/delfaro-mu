@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>مدیریت دلفارو</title><style>
+:root{--bg:#0d1110;--panel:#171d1b;--ink:#f3f4ef;--muted:#a6b0a9;--gold:#c7a66a;--line:#303a35}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font-family:Tahoma,Arial,sans-serif}.wrap{max-width:900px;margin:30px auto;padding:18px}
+h1{color:#e1c58f}.panel{background:var(--panel);border:1px solid var(--line);border-radius:15px;padding:20px;margin:16px 0}
+input,textarea,button{font:inherit;border-radius:9px;padding:12px;width:100%;margin:6px 0}input,textarea{background:#101614;color:white;border:1px solid var(--line)}
+button{background:var(--gold);border:0;color:#171a16;font-weight:bold;cursor:pointer}.secondary{background:#26362e;color:white;border:1px solid var(--line)}.danger{background:#7c3333;color:white}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}.hidden{display:none!important}.muted{color:var(--muted);font-size:13px;line-height:2}.item{border-top:1px solid var(--line);padding:12px 0;display:flex;gap:12px;align-items:center;justify-content:space-between}.item strong{display:block}.item small{color:var(--muted)}
+@media(max-width:600px){.row{grid-template-columns:1fr}.item{align-items:flex-start;flex-direction:column}}
+</style></head><body><main class="wrap"><h1>پنل مدیریت DELFARO</h1><p class="muted">این صفحه فقط برای مدیر مجاز است. ورود و مجوز ویرایش در سرور بررسی می‌شود.</p>
+<section id="login" class="panel"><h2>ورود مدیر</h2><input id="email" type="email" placeholder="ایمیل مدیر" autocomplete="username"><input id="password" type="password" placeholder="رمز عبور" autocomplete="current-password"><button id="loginBtn">ورود</button><p id="loginMsg" class="muted"></p></section>
+<section id="dashboard" class="hidden"><div class="panel"><div class="row"><h2>مدیریت محصولات</h2><button id="logout" class="secondary">خروج از حساب</button></div><form id="productForm">
+<input id="itemId" type="hidden"><div class="row"><input id="name" required placeholder="نام محصول"><input id="category" required placeholder="دسته‌بندی"></div>
+<div class="row"><input id="price" type="number" min="0" required placeholder="قیمت به تومان"><input id="sort" type="number" placeholder="ترتیب نمایش" value="0"></div>
+<textarea id="description" placeholder="توضیحات محصول"></textarea><label class="muted">تصویر محصول</label><input id="image" type="file" accept="image/*"><button id="saveBtn">ذخیره محصول</button><button type="button" id="cancelEdit" class="secondary">پاک کردن فرم</button></form></div>
+<div class="panel"><h2>محصولات ثبت‌شده</h2><div id="items"></div></div></section>
+</main><script src="config.js"></script><script type="module">
+import {createClient} from 'https://esm.sh/@supabase/supabase-js@2';
+const cfg=window.DELFARO_CONFIG||{},$=id=>document.getElementById(id);
+let sb=null,products=[];
+const msg=t=>$('loginMsg').textContent=t;
+function show(d){$('login').classList.toggle('hidden',d);$('dashboard').classList.toggle('hidden',!d)}
+async function isAdmin(){
+ const {data:{user}}=await sb.auth.getUser();if(!user)return false;
+ const {data,error}=await sb.from('profiles').select('role').eq('id',user.id).single();
+ return !error&&data?.role==='admin';
+}
+async function load(){
+ const {data,error}=await sb.from('menu_items').select('*').order('sort_order').order('created_at');
+ if(error){$('items').textContent='خطا در دریافت محصولات؛ مجوزهای پایگاه داده را بررسی کنید.';return;}
+ products=data||[];$('items').innerHTML=products.map(p=>`<div class="item"><div><strong>${p.name}</strong><small>${p.category} · ${Number(p.price).toLocaleString('fa-IR')} تومان · ${p.active?'فعال':'غیرفعال'}</small></div><div><button class="secondary" data-edit="${p.id}">ویرایش</button><button class="danger" data-delete="${p.id}">حذف</button></div></div>`).join('')||'هنوز محصولی ثبت نشده است.';
+}
+function reset(){$('productForm').reset();$('itemId').value='';$('sort').value='0';}
+$('loginBtn').onclick=async()=>{
+ if(!sb){msg('ابتدا تنظیمات config.js را تکمیل کنید.');return;}
+ msg('در حال بررسی ورود...');
+ const {error}=await sb.auth.signInWithPassword({email:$('email').value.trim(),password:$('password').value});
+ if(error){msg('ورود انجام نشد. ایمیل و رمز را بررسی کنید.');return;}
+ if(!await isAdmin()){await sb.auth.signOut();msg('این حساب مجوز مدیریت ندارد.');return;}
+ show(true);await load();
+};
+$('logout').onclick=async()=>{await sb.auth.signOut();show(false);};
+$('cancelEdit').onclick=reset;
+$('productForm').onsubmit=async e=>{
+ e.preventDefault();if(!await isAdmin()){alert('دسترسی مدیر تأیید نشد.');return;}
+ const id=$('itemId').value;let image_url=products.find(p=>p.id===id)?.image_url||null;
+ const file=$('image').files[0];
+ if(file){const ext=(file.name.split('.').pop()||'jpg').toLowerCase().replace(/[^a-z0-9]/g,'')||'jpg';const path=`${crypto.randomUUID()}.${ext}`;
+  const {error}=await sb.storage.from('menu-images').upload(path,file,{upsert:false,contentType:file.type});
+  if(error){alert('بارگذاری تصویر ناموفق بود.');return;}
+  const {data}=sb.storage.from('menu-images').getPublicUrl(path);image_url=data.publicUrl;
+ }
+ const record={name:$('name').value.trim(),category:$('category').value.trim(),price:Number($('price').value),description:$('description').value.trim(),image_url,sort_order:Number($('sort').value||0),active:true};
+ const result=id?await sb.from('menu_items').update(record).eq('id',id):await sb.from('menu_items').insert(record);
+ if(result.error){alert('ذخیره انجام نشد؛ دسترسی مدیر یا تنظیمات را بررسی کنید.');return;}
+ reset();await load();alert('محصول ذخیره شد و در منوی عمومی به‌روزرسانی شد.');
+};
+$('items').onclick=async e=>{
+ const edit=e.target.closest('[data-edit]')?.dataset.edit,del=e.target.closest('[data-delete]')?.dataset.delete;
+ if(edit){const p=products.find(x=>x.id===edit);if(!p)return;$('itemId').value=p.id;$('name').value=p.name;$('category').value=p.category;$('price').value=p.price;$('description').value=p.description||'';$('sort').value=p.sort_order||0;window.scrollTo({top:0,behavior:'smooth'});}
+ if(del&&confirm('این محصول حذف شود؟')){const {error}=await sb.from('menu_items').delete().eq('id',del);if(error)alert('حذف انجام نشد.');else await load();}
+};
+if(cfg.url&&cfg.anonKey){sb=createClient(cfg.url,cfg.anonKey);const {data:{session}}=await sb.auth.getSession();if(session&&await isAdmin()){show(true);await load();}}
+</script></body></html>

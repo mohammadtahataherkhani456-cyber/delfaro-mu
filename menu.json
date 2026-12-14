@@ -1,0 +1,31 @@
+{
+  "items": [
+    {
+      "name": "اسموتی موز و بادام‌زمینی",
+      "category": "نوشیدنی‌ها",
+      "price": 145000,
+      "description": "ترکیبی خوش‌طعم از موز، شیر و کره بادام‌زمینی",
+      "image_url": "",
+      "active": true,
+      "sort_order": 1
+    },
+    {
+      "name": "قهوه آمریکانو",
+      "category": "نوشیدنی‌ها",
+      "price": 85000,
+      "description": "قهوه با عطر و طعم اصیل",
+      "image_url": "",
+      "active": true,
+      "sort_order": 2
+    },
+    {
+      "name": "ساندویچ مرغ گریل",
+      "category": "غذا و میان‌وعده",
+      "price": 210000,
+      "description": "مرغ گریل‌شده با سبزیجات تازه",
+      "image_url": "",
+      "active": true,
+      "sort_order": 3
+    }
+  ]
+}
