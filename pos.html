@@ -7,7 +7,7 @@
 <section id="app" class="hidden"><div class="tabs"><button data-tab="sales">فروش و ثبت مصرف</button><button data-tab="customers">مشتریان و شارژ</button><button data-tab="debtors">بدهکاران و مصرف‌ها</button><button data-tab="history" id="historyTab" class="hidden">گردش حساب</button><button data-tab="inventory" id="inventoryTab" class="hidden">انبار مدیر</button></div>
 <section id="sales" class="panel"><h2>ثبت مصرف مشتری</h2><div class="grid"><div><label class="muted">انتخاب مشتری</label><select id="saleCustomer"></select><div id="saleBalance" class="muted"></div></div><div><label class="muted">جست‌وجوی محصول</label><input id="productSearch" placeholder="نام محصول"></div></div><div id="products" class="products"></div><div class="panel"><h3>سفارش فعلی</h3><div id="cart"></div><div class="row"><div>جمع کل</div><div class="total" id="cartTotal">۰ تومان</div></div><label class="muted" for="remainderMethod">روش پرداخت باقی مبلغ (اگر شارژ کافی نباشد)</label><select id="remainderMethod"><option value="cash">نقدی</option><option value="card">کارت‌خوان</option><option value="account">نسیه / ثبت بدهی</option></select><button id="completeSale">ثبت مصرف روی حساب مشتری و چاپ فیش</button><p class="muted">ثبت مصرف باعث کسر اعتبار یا افزایش بدهی مشتری می‌شود. موجودی کالا به‌صورت خودکار کم می‌شود.</p></div></section>
 <section id="customers" class="panel hidden"><h2>مشتریان و شارژ حساب</h2><div class="grid"><div><h3>ثبت مشتری جدید</h3><input id="newName" placeholder="نام و نام خانوادگی"><input id="newPhone" placeholder="شماره موبایل"><button id="addCustomer">ثبت مشتری</button></div><div><h3>شارژ حساب از صندوق</h3><select id="chargeCustomer"></select><input id="chargeAmount" type="number" min="1000" step="1000" placeholder="مبلغ شارژ به تومان"><select id="chargeMethod"><option value="cash">نقدی</option><option value="card">کارت‌خوان</option></select><input id="chargeNote" placeholder="توضیحات (اختیاری)"><button id="chargeBtn">ثبت شارژ حساب</button><p class="muted">شارژ فقط پس از دریافت وجه نقد یا تأیید پرداخت کارت‌خوان ثبت شود.</p></div></div><div class="panel"><h3>فهرست مشتریان</h3><div id="customerList"></div></div></section>
-<section id="debtors" class="panel hidden"><h2>فهرست بدهکاران و غذاهای مصرف‌شده</h2><p class="muted">فقط خریدهایی نمایش داده می‌شوند که هنگام ثبت، گزینه نسیه برای آن‌ها انتخاب شده است. مانده فعلی بدهی از حساب مشتری خوانده می‌شود.</p><div id="debtorList"></div></section>
+<section id="debtors" class="panel hidden"><h2>گزارش بدهکاران و مصرف‌ها</h2><p class="muted">بدهی فعلی هر مشتری، خریدهای نسیه و امکان ثبت تسویه در همین بخش نمایش داده می‌شود.</p><div class="grid3"><div class="panel"><small class="muted">تعداد بدهکاران</small><div class="total" id="debtCount">۰</div></div><div class="panel"><small class="muted">مجموع بدهی‌ها</small><div class="total" id="debtTotal">۰ تومان</div></div><div class="panel"><small class="muted">آخرین به‌روزرسانی</small><div id="debtUpdated" class="muted">—</div></div></div><input id="debtorSearch" placeholder="جست‌وجوی نام یا شماره مشتری"><div id="debtorList"></div></section>
 <section id="history" class="panel hidden"><h2>گردش حساب مشتری</h2><select id="historyCustomer"></select><div id="ledger"></div></section>
 <section id="inventory" class="panel hidden"><h2>مدیریت انبار (فقط مدیر)</h2><div class="grid"><div><h3>ثبت / به‌روزرسانی کالا</h3><select id="stockProduct"></select><input id="stockQty" type="number" min="0" step="1" placeholder="موجودی فعلی / تعداد ورودی"><input id="stockCost" type="number" min="0" placeholder="قیمت خرید هر واحد (تومان)"><button id="saveStock">ذخیره موجودی</button><p class="muted">این بخش فقط برای مدیر نمایش داده می‌شود.</p></div><div><h3>وضعیت موجودی</h3><div id="stockList"></div></div></div></section></section></main>
 <div id="printArea" class="hidden"></div><script src="config.js"></script><script type="module">
@@ -42,20 +42,51 @@ async function loadDebtors(){
   const box=$('debtorList');
   box.textContent='در حال دریافت بدهکاران...';
   const debtors=customers.filter(c=>Number(c.balance)<0);
-  if(!debtors.length){box.innerHTML='<p class="muted">در حال حاضر مشتری بدهکاری وجود ندارد.</p>';return}
+  $('debtCount').textContent=debtors.length.toLocaleString('fa-IR')+' نفر';
+  $('debtTotal').textContent=money(debtors.reduce((sum,c)=>sum+Math.abs(Number(c.balance)),0));
+  $('debtUpdated').textContent=jalali(new Date().toISOString());
+  if(!debtors.length){box.innerHTML='<div class="panel"><p class="good">در حال حاضر مشتری بدهکاری وجود ندارد.</p></div>';return}
   const ids=debtors.map(c=>c.id);
   const {data,error}=await sb.from('sales')
     .select('id,total,debt_amount,created_at,customer_id,sale_items(product_name,quantity,line_total)')
     .in('customer_id',ids).gt('debt_amount',0).order('created_at',{ascending:false});
   if(error){box.textContent='دریافت خریدهای نسیه ناموفق بود: '+error.message;return}
   const sales=data||[];
-  box.innerHTML=debtors.map(c=>{
-    const rows=sales.filter(s=>s.customer_id===c.id);
-    return '<div class="panel"><h3>'+esc(c.name)+'</h3><p class="bad"><b>بدهی فعلی: '+money(Math.abs(Number(c.balance)))+'</b></p>'+
-      (rows.length?rows.map(s=>'<div class="item"><div><b>خرید '+jalali(s.created_at)+'</b><small>'+(s.sale_items||[]).map(i=>esc(i.product_name)+' × '+Number(i.quantity).toLocaleString('fa-IR')).join('، ')+'</small></div><div>'+money(s.debt_amount)+' بدهی اولیه</div></div>').join(''):'<p class="muted">جزئیات خرید نسیه‌ای برای این مشتری ثبت نشده است.</p>')+
-      '</div>';
-  }).join('');
+  const render=()=>{
+    const q=$('debtorSearch').value.trim().toLowerCase();
+    const shown=debtors.filter(c=>(c.name||'').toLowerCase().includes(q)||(c.phone||'').toLowerCase().includes(q));
+    box.innerHTML=shown.map(c=>{
+      const rows=sales.filter(s=>s.customer_id===c.id);
+      return '<div class="panel"><div class="row"><div><h3>'+esc(c.name)+'</h3><small class="muted">'+esc(c.phone||'بدون شماره تماس')+'</small></div><div class="bad" style="text-align:left;font-weight:bold">بدهی فعلی<br>'+money(Math.abs(Number(c.balance)))+'</div></div>'+
+        '<h4 style="color:#e1c58f">غذاها و خریدهای نسیه</h4>'+
+        (rows.length?rows.map(s=>'<div class="item"><div><b>'+jalali(s.created_at)+'</b><small>'+(s.sale_items||[]).map(i=>esc(i.product_name)+' × '+Number(i.quantity).toLocaleString('fa-IR')).join('، ')+'</small></div><div>'+money(s.debt_amount)+' <small>بدهی اولیه فاکتور</small></div></div>').join(''):'<p class="muted">جزئیات خرید نسیه‌ای ثبت‌شده‌ای پیدا نشد.</p>')+
+        '<div class="panel" style="margin-bottom:0"><b>ثبت تسویه بدهی</b><div class="grid"><input type="number" min="1" step="1000" placeholder="مبلغ دریافتی به تومان" data-settle-amount="'+c.id+'"><select data-settle-method="'+c.id+'"><option value="cash">نقدی</option><option value="card">کارت‌خوان</option></select></div><button data-settle="'+c.id+'">ثبت دریافت و کاهش بدهی</button><small class="muted">مبلغ دریافتی به حساب مشتری اضافه می‌شود و از بدهی او کم خواهد شد.</small></div></div>';
+    }).join('')||'<div class="panel"><p class="muted">مشتری‌ای با این نام یا شماره پیدا نشد.</p></div>';
+  };
+  $('debtorSearch').oninput=render;
+  render();
 }
+box.onclick=async e=>{
+  const btn=e.target.closest('[data-settle]');
+  if(!btn)return;
+  const id=btn.dataset.settle;
+  const amountInput=box.querySelector('[data-settle-amount="'+id+'"]');
+  const methodSelect=box.querySelector('[data-settle-method="'+id+'"]');
+  const amount=Number(amountInput?.value||0);
+  const customer=customers.find(c=>c.id===id);
+  if(!customer||amount<=0){alert('مبلغ معتبر تسویه را وارد کنید.');return}
+  const debt=Math.abs(Number(customer.balance));
+  if(amount>debt){alert('مبلغ تسویه نمی‌تواند از بدهی فعلی بیشتر باشد.');return}
+  if(!confirm('دریافت '+money(amount)+' از '+customer.name+' و ثبت تسویه؟'))return;
+  btn.disabled=true;btn.textContent='در حال ثبت...';
+  const method=methodSelect.value;
+  const {data,error}=await sb.rpc('delfaro_wallet_topup',{p_customer_id:id,p_amount:amount,p_method:method,p_note:'تسویه بدهی مشتری'});
+  if(error){btn.disabled=false;btn.textContent='ثبت دریافت و کاهش بدهی';alert('ثبت تسویه ناموفق بود: '+error.message);return}
+  await loadCustomers();
+  await printReceipt({kind:'تسویه بدهی',customer,total:amount,method,ref:data?.transaction_id||''});
+  await loadDebtors();
+  alert('تسویه با موفقیت ثبت شد و مانده بدهی به‌روزرسانی شد.');
+};
 async function loadLedger(){const id=$('historyCustomer').value;if(!id){$('ledger').textContent='مشتری‌ای انتخاب نشده است.';return}const {data,error}=await sb.from('wallet_transactions').select('*').eq('customer_id',id).order('created_at',{ascending:false}).limit(100);if(error){$('ledger').textContent='دریافت گردش حساب ناموفق بود.';return}$('ledger').innerHTML=(data||[]).map(x=>`<div class="item"><div><b>${esc(x.description||x.type)}</b><small>${jalali(x.created_at)} · ${esc(x.payment_method||'')}</small></div><div class="${Number(x.amount)>=0?'good':'bad'}">${Number(x.amount)>0?'+':''}${money(x.amount)}</div></div>`).join('')||'تراکنشی ثبت نشده است.'}
 $('historyCustomer').onchange=loadLedger;$('customerList').onclick=e=>{const id=e.target.closest('[data-ledger]')?.dataset.ledger;if(id){$('historyCustomer').value=id;document.querySelector('[data-tab="history"]').click();loadLedger()}};
 async function loadStock(){if(userRole!=='admin')return;const {data,error}=await sb.from('inventory').select('*,menu_items(name)').order('updated_at',{ascending:false});if(error){$('stockList').textContent='خطا در دریافت انبار؛ SQL را بررسی کنید.';return}$('stockList').innerHTML=(data||[]).map(s=>`<div class="item"><div><b>${esc(s.menu_items?.name||'کالا')}</b><small>موجودی: ${Number(s.quantity).toLocaleString('fa-IR')} · خرید: ${money(s.cost_price)}</small></div></div>`).join('')||'هنوز موجودی ثبت نشده است.'}
