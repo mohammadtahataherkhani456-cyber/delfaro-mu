@@ -65,28 +65,28 @@ async function loadDebtors(){
   };
   $('debtorSearch').oninput=render;
   render();
+  box.onclick=async e=>{
+    const btn=e.target.closest('[data-settle]');
+    if(!btn)return;
+    const id=btn.dataset.settle;
+    const amountInput=box.querySelector('[data-settle-amount="'+id+'"]');
+    const methodSelect=box.querySelector('[data-settle-method="'+id+'"]');
+    const amount=Number(amountInput?.value||0);
+    const customer=customers.find(c=>c.id===id);
+    if(!customer||amount<=0){alert('مبلغ معتبر تسویه را وارد کنید.');return}
+    const debt=Math.abs(Number(customer.balance));
+    if(amount>debt){alert('مبلغ تسویه نمی‌تواند از بدهی فعلی بیشتر باشد.');return}
+    if(!confirm('دریافت '+money(amount)+' از '+customer.name+' و ثبت تسویه؟'))return;
+    btn.disabled=true;btn.textContent='در حال ثبت...';
+    const method=methodSelect.value;
+    const {data,error}=await sb.rpc('delfaro_wallet_topup',{p_customer_id:id,p_amount:amount,p_method:method,p_note:'تسویه بدهی مشتری'});
+    if(error){btn.disabled=false;btn.textContent='ثبت دریافت و کاهش بدهی';alert('ثبت تسویه ناموفق بود: '+error.message);return}
+    await loadCustomers();
+    await printReceipt({kind:'تسویه بدهی',customer,total:amount,method,ref:data?.transaction_id||''});
+    await loadDebtors();
+    alert('تسویه با موفقیت ثبت شد و مانده بدهی به‌روزرسانی شد.');
+  };
 }
-box.onclick=async e=>{
-  const btn=e.target.closest('[data-settle]');
-  if(!btn)return;
-  const id=btn.dataset.settle;
-  const amountInput=box.querySelector('[data-settle-amount="'+id+'"]');
-  const methodSelect=box.querySelector('[data-settle-method="'+id+'"]');
-  const amount=Number(amountInput?.value||0);
-  const customer=customers.find(c=>c.id===id);
-  if(!customer||amount<=0){alert('مبلغ معتبر تسویه را وارد کنید.');return}
-  const debt=Math.abs(Number(customer.balance));
-  if(amount>debt){alert('مبلغ تسویه نمی‌تواند از بدهی فعلی بیشتر باشد.');return}
-  if(!confirm('دریافت '+money(amount)+' از '+customer.name+' و ثبت تسویه؟'))return;
-  btn.disabled=true;btn.textContent='در حال ثبت...';
-  const method=methodSelect.value;
-  const {data,error}=await sb.rpc('delfaro_wallet_topup',{p_customer_id:id,p_amount:amount,p_method:method,p_note:'تسویه بدهی مشتری'});
-  if(error){btn.disabled=false;btn.textContent='ثبت دریافت و کاهش بدهی';alert('ثبت تسویه ناموفق بود: '+error.message);return}
-  await loadCustomers();
-  await printReceipt({kind:'تسویه بدهی',customer,total:amount,method,ref:data?.transaction_id||''});
-  await loadDebtors();
-  alert('تسویه با موفقیت ثبت شد و مانده بدهی به‌روزرسانی شد.');
-};
 async function loadLedger(){const id=$('historyCustomer').value;if(!id){$('ledger').textContent='مشتری‌ای انتخاب نشده است.';return}const {data,error}=await sb.from('wallet_transactions').select('*').eq('customer_id',id).order('created_at',{ascending:false}).limit(100);if(error){$('ledger').textContent='دریافت گردش حساب ناموفق بود.';return}$('ledger').innerHTML=(data||[]).map(x=>`<div class="item"><div><b>${esc(x.description||x.type)}</b><small>${jalali(x.created_at)} · ${esc(x.payment_method||'')}</small></div><div class="${Number(x.amount)>=0?'good':'bad'}">${Number(x.amount)>0?'+':''}${money(x.amount)}</div></div>`).join('')||'تراکنشی ثبت نشده است.'}
 $('historyCustomer').onchange=loadLedger;$('customerList').onclick=e=>{const id=e.target.closest('[data-ledger]')?.dataset.ledger;if(id){$('historyCustomer').value=id;document.querySelector('[data-tab="history"]').click();loadLedger()}};
 async function loadStock(){if(userRole!=='admin')return;const {data,error}=await sb.from('inventory').select('*,menu_items(name)').order('updated_at',{ascending:false});if(error){$('stockList').textContent='خطا در دریافت انبار؛ SQL را بررسی کنید.';return}$('stockList').innerHTML=(data||[]).map(s=>`<div class="item"><div><b>${esc(s.menu_items?.name||'کالا')}</b><small>موجودی: ${Number(s.quantity).toLocaleString('fa-IR')} · خرید: ${money(s.cost_price)}</small></div></div>`).join('')||'هنوز موجودی ثبت نشده است.'}
