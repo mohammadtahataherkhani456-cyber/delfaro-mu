@@ -180,91 +180,66 @@ end; $$;
 -- If an inventory row exists, stock is checked and decremented atomically.
 -- Keep the original wallet amount separate from deferred debt.
 alter table public.sales
-  add column if not exists debt_amount numeric(14,0) not null default 0;
+  add column if not exists debt_amount numeric(14,0) not null default 0,
+  add column if not exists cash_received numeric(14,0) not null default 0,
+  add column if not exists card_received numeric(14,0) not null default 0;
 
 drop function if exists public.delfaro_create_sale(uuid,jsonb);
 create or replace function public.delfaro_create_sale(
   p_customer_id uuid, p_items jsonb, p_remainder_method text default 'cash'
-) returns jsonb language plpgsql security definer set search_path=public as $$
+) returns jsonb language plpgsql security definer set search_path=public as $
 declare
   v_sale uuid; v_total numeric(14,0):=0; v_line numeric(14,0); v_qty integer;
   v_item jsonb; v_product public.menu_items%rowtype; v_stock public.inventory%rowtype;
   v_balance numeric(14,0); v_wallet_used numeric(14,0); v_remaining numeric(14,0);
-  v_debt_added numeric(14,0):=0;
+  v_debt_added numeric(14,0):=0; v_cash_received numeric(14,0):=0; v_card_received numeric(14,0):=0;
 begin
   if not public.delfaro_staff() then raise exception 'اجازه ثبت فروش ندارید'; end if;
   if jsonb_typeof(p_items) <> 'array' or jsonb_array_length(p_items)=0 then
     raise exception 'سبد خرید خالی است';
   end if;
-
   perform 1 from public.customers where id=p_customer_id for update;
   if not found then raise exception 'مشتری پیدا نشد'; end if;
-
   for v_item in select * from jsonb_array_elements(p_items) loop
     v_qty := (v_item->>'quantity')::integer;
     if v_qty <= 0 then raise exception 'تعداد کالا نامعتبر است'; end if;
-    select * into v_product from public.menu_items
-      where id=(v_item->>'product_id')::uuid and active=true;
+    select * into v_product from public.menu_items where id=(v_item->>'product_id')::uuid and active=true;
     if not found then raise exception 'کالا موجود نیست یا غیرفعال است'; end if;
-    v_line := v_product.price * v_qty;
-    v_total := v_total + v_line;
+    v_line := v_product.price * v_qty; v_total := v_total + v_line;
   end loop;
-
-  select least(greatest(balance,0),v_total) into v_wallet_used
-    from public.customers where id=p_customer_id;
+  select least(greatest(balance,0),v_total) into v_wallet_used from public.customers where id=p_customer_id;
   v_remaining := v_total-v_wallet_used;
-
-  if v_remaining>0 and p_remainder_method not in ('cash','card','account') then
-    raise exception 'روش پرداخت باقی مبلغ را انتخاب کنید';
-  end if;
-  if v_remaining>0 and p_remainder_method='account' then
-    v_debt_added := v_remaining;
-  end if;
-
-  insert into public.sales(customer_id,total,created_by,debt_amount)
-    values(p_customer_id,v_total,auth.uid(),v_debt_added)
-    returning id into v_sale;
-
+  if v_remaining>0 and p_remainder_method not in ('cash','card','account') then raise exception 'روش پرداخت باقی مبلغ را انتخاب کنید'; end if;
+  if v_remaining>0 and p_remainder_method='account' then v_debt_added := v_remaining; end if;
+  if v_remaining>0 and p_remainder_method='cash' then v_cash_received := v_remaining; end if;
+  if v_remaining>0 and p_remainder_method='card' then v_card_received := v_remaining; end if;
+  insert into public.sales(customer_id,total,created_by,debt_amount,cash_received,card_received)
+    values(p_customer_id,v_total,auth.uid(),v_debt_added,v_cash_received,v_card_received) returning id into v_sale;
   for v_item in select * from jsonb_array_elements(p_items) loop
     v_qty := (v_item->>'quantity')::integer;
-    select * into v_product from public.menu_items
-      where id=(v_item->>'product_id')::uuid and active=true;
+    select * into v_product from public.menu_items where id=(v_item->>'product_id')::uuid and active=true;
     select * into v_stock from public.inventory where product_id=v_product.id for update;
     if found then
-      if v_stock.quantity < v_qty then
-        raise exception 'موجودی % کافی نیست',v_product.name;
-      end if;
-      update public.inventory set quantity=quantity-v_qty,updated_at=now()
-        where product_id=v_product.id;
+      if v_stock.quantity < v_qty then raise exception 'موجودی % کافی نیست',v_product.name; end if;
+      update public.inventory set quantity=quantity-v_qty,updated_at=now() where product_id=v_product.id;
     end if;
     v_line := v_product.price * v_qty;
     insert into public.sale_items(sale_id,product_id,product_name,unit_price,quantity,line_total)
       values(v_sale,v_product.id,v_product.name,v_product.price,v_qty,v_line);
   end loop;
-
-  update public.customers
-    set balance=balance-v_wallet_used-v_debt_added
-    where id=p_customer_id returning balance into v_balance;
-
+  update public.customers set balance=balance-v_wallet_used-v_debt_added where id=p_customer_id returning balance into v_balance;
   if v_wallet_used>0 then
     insert into public.wallet_transactions(customer_id,type,amount,payment_method,description,created_by)
-      values(p_customer_id,'sale',-v_wallet_used,'account',
-        'کسر از شارژ بابت خرید · فاکتور '||v_sale,auth.uid());
+      values(p_customer_id,'sale',-v_wallet_used,'account','کسر از شارژ بابت خرید · فاکتور '||v_sale,auth.uid());
   end if;
-
   if v_debt_added>0 then
     insert into public.wallet_transactions(customer_id,type,amount,payment_method,description,created_by)
-      values(p_customer_id,'sale',-v_debt_added,'account',
-        'بدهی خرید نسیه · فاکتور '||v_sale,auth.uid());
+      values(p_customer_id,'sale',-v_debt_added,'account','بدهی خرید نسیه · فاکتور '||v_sale,auth.uid());
   end if;
-
-  return jsonb_build_object(
-    'sale_id',v_sale,'total',v_total,'wallet_used',v_wallet_used,
-    'remaining_paid',v_remaining,'remaining_method',
-      case when v_remaining>0 then p_remainder_method else null end,
-    'debt_added',v_debt_added,'balance',v_balance
-  );
-end; $$;
+  return jsonb_build_object('sale_id',v_sale,'total',v_total,'wallet_used',v_wallet_used,
+    'remaining_paid',v_remaining,'remaining_method',case when v_remaining>0 then p_remainder_method else null end,
+    'debt_added',v_debt_added,'balance',v_balance);
+end; $;
 
 revoke all on function public.delfaro_wallet_topup(uuid,numeric,text,text) from public;
 grant execute on function public.delfaro_wallet_topup(uuid,numeric,text,text) to authenticated;
