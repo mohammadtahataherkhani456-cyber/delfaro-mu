@@ -178,13 +178,14 @@ end; $$;
 
 -- Cashier posts consumed items to the customer's account. A negative balance is debt.
 -- If an inventory row exists, stock is checked and decremented atomically.
+drop function if exists public.delfaro_create_sale(uuid,jsonb);
 create or replace function public.delfaro_create_sale(
-  p_customer_id uuid, p_items jsonb
+  p_customer_id uuid, p_items jsonb, p_remainder_method text default 'cash'
 ) returns jsonb language plpgsql security definer set search_path=public as $$
 declare
   v_sale uuid; v_total numeric(14,0):=0; v_line numeric(14,0); v_qty integer;
   v_item jsonb; v_product public.menu_items%rowtype; v_stock public.inventory%rowtype;
-  v_balance numeric(14,0);
+  v_balance numeric(14,0); v_wallet_used numeric(14,0); v_remaining numeric(14,0);
 begin
   if not public.delfaro_staff() then raise exception 'اجازه ثبت فروش ندارید'; end if;
   if jsonb_typeof(p_items) <> 'array' or jsonb_array_length(p_items)=0 then raise exception 'سبد خرید خالی است'; end if;
@@ -197,6 +198,12 @@ begin
     if not found then raise exception 'کالا موجود نیست یا غیرفعال است'; end if;
     v_line := v_product.price * v_qty; v_total := v_total + v_line;
   end loop;
+  select least(greatest(balance,0),v_total) into v_wallet_used
+    from public.customers where id=p_customer_id;
+  v_remaining := v_total-v_wallet_used;
+  if v_remaining>0 and p_remainder_method not in ('cash','card') then
+    raise exception 'روش پرداخت باقی مبلغ را انتخاب کنید';
+  end if;
   insert into public.sales(customer_id,total,created_by) values(p_customer_id,v_total,auth.uid()) returning id into v_sale;
   for v_item in select * from jsonb_array_elements(p_items) loop
     v_qty := (v_item->>'quantity')::integer;
@@ -210,16 +217,24 @@ begin
     insert into public.sale_items(sale_id,product_id,product_name,unit_price,quantity,line_total)
       values(v_sale,v_product.id,v_product.name,v_product.price,v_qty,v_line);
   end loop;
-  update public.customers set balance=balance-v_total where id=p_customer_id returning balance into v_balance;
-  insert into public.wallet_transactions(customer_id,type,amount,payment_method,description,created_by)
-    values(p_customer_id,'sale',-v_total,'account','ثبت مصرف در حساب مشتری · فاکتور '||v_sale,auth.uid());
-  return jsonb_build_object('sale_id',v_sale,'total',v_total,'balance',v_balance);
+  update public.customers set balance=balance-v_wallet_used
+    where id=p_customer_id returning balance into v_balance;
+  if v_wallet_used>0 then
+    insert into public.wallet_transactions(customer_id,type,amount,payment_method,description,created_by)
+      values(p_customer_id,'sale',-v_wallet_used,'account',
+        'کسر از شارژ بابت خرید · فاکتور '||v_sale,auth.uid());
+  end if;
+  return jsonb_build_object(
+    'sale_id',v_sale,'total',v_total,'wallet_used',v_wallet_used,
+    'remaining_paid',v_remaining,'remaining_method',case when v_remaining>0 then p_remainder_method else null end,
+    'balance',v_balance
+  );
 end; $$;
 
 revoke all on function public.delfaro_wallet_topup(uuid,numeric,text,text) from public;
 grant execute on function public.delfaro_wallet_topup(uuid,numeric,text,text) to authenticated;
-revoke all on function public.delfaro_create_sale(uuid,jsonb) from public;
-grant execute on function public.delfaro_create_sale(uuid,jsonb) to authenticated;
+revoke all on function public.delfaro_create_sale(uuid,jsonb,text) from public;
+grant execute on function public.delfaro_create_sale(uuid,jsonb,text) to authenticated;
 
 -- After creating staff accounts under Authentication > Users, assign roles using their email:
 -- UPDATE public.profiles SET role='admin' WHERE id=(SELECT id FROM auth.users WHERE email='MANAGER_EMAIL');
