@@ -14,7 +14,7 @@ button{background:var(--gold);border:0;color:#171a16;font-weight:bold;cursor:poi
 <input id="itemId" type="hidden"><div class="row"><input id="name" required placeholder="نام محصول"><input id="category" required placeholder="دسته‌بندی"></div>
 <div class="row"><input id="price" type="number" min="0" required placeholder="قیمت به تومان"><input id="sort" type="number" placeholder="ترتیب نمایش" value="0"></div>
 <textarea id="description" placeholder="توضیحات محصول"></textarea><label class="muted">تصویر محصول</label><input id="image" type="file" accept="image/*"><button id="saveBtn">ذخیره محصول</button><button type="button" id="cancelEdit" class="secondary">پاک کردن فرم</button></form></div>
-<div class="panel"><h2>محصولات ثبت‌شده</h2><div id="items"></div></div></section>
+<div class="panel"><h2>محصولات ثبت‌شده</h2><input id="productSearch" type="search" placeholder="جست‌وجوی نام محصول، دسته‌بندی یا توضیحات"><div id="items"></div></div></section>
 </main><script src="config.js"></script><script type="module">
 import {createClient} from 'https://esm.sh/@supabase/supabase-js@2';
 const cfg=window.DELFARO_CONFIG||{},$=id=>document.getElementById(id);
@@ -29,8 +29,10 @@ async function isAdmin(){
 async function load(){
  const {data,error}=await sb.from('menu_items').select('*').order('sort_order').order('created_at');
  if(error){$('items').textContent='خطا در دریافت محصولات؛ مجوزهای پایگاه داده را بررسی کنید.';return;}
- products=data||[];$('items').innerHTML=products.map(p=>`<div class="item"><div><strong>${p.name}</strong><small>${p.category} · ${Number(p.price).toLocaleString('fa-IR')} تومان · ${p.active?'فعال':'غیرفعال'}</small></div><div><button class="secondary" data-edit="${p.id}">ویرایش</button><button class="danger" data-delete="${p.id}">حذف</button></div></div>`).join('')||'هنوز محصولی ثبت نشده است.';
+ products=data||[];renderProducts();
 }
+function renderProducts(){const q=$('productSearch').value.trim().toLocaleLowerCase('fa');const filtered=products.filter(p=>[p.name,p.category,p.description].some(v=>String(v||'').toLocaleLowerCase('fa').includes(q)));$('items').innerHTML=filtered.map(p=>`<div class="item"><div><strong>${p.name}</strong><small>${p.category} · ${Number(p.price).toLocaleString('fa-IR')} تومان · ${p.active?'فعال':'غیرفعال'}</small></div><div><button class="secondary" data-edit="${p.id}">ویرایش</button><button class="danger" data-delete="${p.id}">حذف</button></div></div>`).join('')||(q?'محصولی با این جست‌وجو پیدا نشد.':'هنوز محصولی ثبت نشده است.');}
+$('productSearch').oninput=renderProducts;
 function reset(){$('productForm').reset();$('itemId').value='';$('sort').value='0';}
 $('loginBtn').onclick=async()=>{
  if(!sb){msg('ابتدا تنظیمات config.js را تکمیل کنید.');return;}
