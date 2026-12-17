@@ -117,3 +117,28 @@ revoke all on function public.delfaro_edit_topup(uuid,numeric,text,text) from pu
 grant execute on function public.delfaro_edit_topup(uuid,numeric,text,text) to authenticated;
 revoke all on function public.delfaro_create_sale(uuid,jsonb,text) from public;
 grant execute on function public.delfaro_create_sale(uuid,jsonb,text) to authenticated;
+
+
+-- Directly edit customer details and current balance (cashier/admin).
+-- Balance changes are recorded in the wallet ledger as adjustment entries.
+create or replace function public.delfaro_update_customer(
+  p_customer_id uuid, p_name text, p_phone text, p_balance numeric
+) returns jsonb language plpgsql security definer set search_path=public as $$
+declare v_old_balance numeric(14,0); v_delta numeric(14,0); v_phone text;
+begin
+  if not public.delfaro_staff() then raise exception 'فقط کارکنان مجاز می‌توانند مشخصات مشتری را ویرایش کنند'; end if;
+  if nullif(btrim(p_name),'') is null then raise exception 'نام مشتری نمی‌تواند خالی باشد'; end if;
+  if p_balance is null then raise exception 'موجودی واردشده معتبر نیست'; end if;
+  v_phone := nullif(btrim(coalesce(p_phone,'')),'');
+  select balance into v_old_balance from public.customers where id=p_customer_id for update;
+  if not found then raise exception 'مشتری پیدا نشد'; end if;
+  v_delta := p_balance-v_old_balance;
+  update public.customers set name=btrim(p_name), phone=v_phone, balance=p_balance where id=p_customer_id;
+  if v_delta <> 0 then
+    insert into public.wallet_transactions(customer_id,type,amount,payment_method,description,created_by)
+    values(p_customer_id,'adjustment',v_delta,'admin_adjustment','اصلاح مستقیم موجودی توسط صندوق',auth.uid());
+  end if;
+  return jsonb_build_object('customer_id',p_customer_id,'old_balance',v_old_balance,'new_balance',p_balance,'balance_change',v_delta);
+end; $$;
+revoke all on function public.delfaro_update_customer(uuid,text,text,numeric) from public;
+grant execute on function public.delfaro_update_customer(uuid,text,text,numeric) to authenticated;
