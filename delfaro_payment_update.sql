@@ -142,3 +142,20 @@ begin
 end; $$;
 revoke all on function public.delfaro_update_customer(uuid,text,text,numeric) from public;
 grant execute on function public.delfaro_update_customer(uuid,text,text,numeric) to authenticated;
+
+
+-- Ensure cashiers and admins can read wallet ledger and consumed item details.
+-- This does not grant access to inventory or manager sales reports.
+drop policy if exists "staff read wallet ledger" on public.wallet_transactions;
+create policy "staff read wallet ledger" on public.wallet_transactions
+  for select to authenticated using (public.delfaro_staff());
+
+drop policy if exists "staff read sales" on public.sales;
+create policy "staff read sales" on public.sales
+  for select to authenticated using (public.delfaro_staff());
+
+drop policy if exists "staff read sale items" on public.sale_items;
+create policy "staff read sale items" on public.sale_items
+  for select to authenticated using (public.delfaro_staff());
+
+grant select on public.wallet_transactions, public.sales, public.sale_items to authenticated;
