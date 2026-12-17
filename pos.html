@@ -126,7 +126,7 @@ async function loadLedger(){const id=$('historyCustomer').value;if(!id){$('ledge
 async function loadTopups(){
 if(userRole!=='admin')return;
 $('topupAdminPanel').classList.remove('hidden');
-const {data,error}=await sb.from('wallet_transactions').select('id,customer_id,amount,payment_method,description,created_at,customers(name)').eq('type','topup').order('created_at',{ascending:false}).limit(50);
+const {data,error}=await sb.from('wallet_transactions').select('id,customer_id,amount,payment_method,description,created_at,customers(name)').eq('type','topup').not('description','ilike','%تسویه بدهی%').order('created_at',{ascending:false}).limit(50);
 if(error){$('topupList').textContent='دریافت شارژها ناموفق بود: '+error.message;return}
 $('topupList').innerHTML=(data||[]).map(x=>`<div class="item"><div><b>${esc(x.customers?.name||'مشتری')}</b><small>${jalali(x.created_at)} · ${money(x.amount)} · ${paymentMethodLabel(x.payment_method)} · ${esc(x.description||'')}</small></div><button class="secondary" data-edit-topup="${x.id}" style="max-width:130px">ویرایش شارژ</button></div>`).join('')||'شارژی ثبت نشده است.';
 }
