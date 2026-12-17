@@ -1,15 +1,14 @@
--- DELFARO: add card-to-card payment method
--- Run this file once in Supabase/Arianet SQL Editor.
-
-alter table public.sales
-  add column if not exists card_to_card_received numeric(14,0) not null default 0;
+-- DELFARO payment methods + editable wallet top-ups
+-- Run once in Supabase SQL Editor.
 
 alter table public.wallet_transactions
   drop constraint if exists wallet_transactions_payment_method_check;
-
 alter table public.wallet_transactions
   add constraint wallet_transactions_payment_method_check
   check (payment_method in ('cash','card','card_to_card','account','admin_adjustment'));
+
+alter table public.sales
+  add column if not exists card_to_card_received numeric(14,0) not null default 0;
 
 create or replace function public.delfaro_wallet_topup(
   p_customer_id uuid, p_amount numeric, p_method text, p_note text default ''
@@ -23,8 +22,37 @@ begin
   if not found then raise exception 'مشتری پیدا نشد'; end if;
   update public.customers set balance=balance+p_amount where id=p_customer_id;
   insert into public.wallet_transactions(customer_id,type,amount,payment_method,description,created_by)
-  values(p_customer_id,'topup',p_amount,p_method,coalesce(nullif(p_note,''),'شارژ حساب از صندوق'),auth.uid()) returning id into v_id;
+  values(p_customer_id,'topup',p_amount,p_method,coalesce(nullif(p_note,''),'شارژ حساب از صندوق'),auth.uid())
+  returning id into v_id;
   return jsonb_build_object('transaction_id',v_id);
+end; $$;
+
+alter table public.wallet_transactions
+  add column if not exists edited_at timestamptz,
+  add column if not exists edited_by uuid references auth.users(id);
+
+create or replace function public.delfaro_edit_topup(
+  p_transaction_id uuid, p_amount numeric, p_method text, p_note text default ''
+) returns jsonb language plpgsql security definer set search_path=public as $$
+declare v_tx public.wallet_transactions%rowtype; v_delta numeric(14,0);
+begin
+  if not public.is_delfaro_admin() then raise exception 'فقط مدیر می‌تواند شارژ را ویرایش کند'; end if;
+  if p_amount is null or p_amount <= 0 then raise exception 'مبلغ شارژ نامعتبر است'; end if;
+  if p_method not in ('cash','card','card_to_card') then raise exception 'روش پرداخت نامعتبر است'; end if;
+  select * into v_tx from public.wallet_transactions
+    where id=p_transaction_id and type='topup'
+      and coalesce(description,'') not ilike '%تسویه بدهی%'
+    for update;
+  if not found then raise exception 'شارژ قابل ویرایش پیدا نشد'; end if;
+  perform 1 from public.customers where id=v_tx.customer_id for update;
+  v_delta := p_amount-v_tx.amount;
+  update public.customers set balance=balance+v_delta where id=v_tx.customer_id;
+  update public.wallet_transactions
+    set amount=p_amount, payment_method=p_method,
+        description=coalesce(nullif(p_note,''),'شارژ حساب از صندوق'),
+        edited_at=now(), edited_by=auth.uid()
+    where id=p_transaction_id;
+  return jsonb_build_object('transaction_id',p_transaction_id,'balance_change',v_delta);
 end; $$;
 
 create or replace function public.delfaro_create_sale(
@@ -35,12 +63,10 @@ declare
   v_item jsonb; v_product public.menu_items%rowtype; v_stock public.inventory%rowtype;
   v_balance numeric(14,0); v_wallet_used numeric(14,0); v_remaining numeric(14,0);
   v_debt_added numeric(14,0):=0; v_cash_received numeric(14,0):=0;
-  v_card_received numeric(14,0):=0; v_card_to_card_received numeric(14,0):=0;
+  v_card_received numeric(14,0):=0; v_transfer_received numeric(14,0):=0;
 begin
   if not public.delfaro_staff() then raise exception 'اجازه ثبت فروش ندارید'; end if;
-  if jsonb_typeof(p_items) <> 'array' or jsonb_array_length(p_items)=0 then
-    raise exception 'سبد خرید خالی است';
-  end if;
+  if jsonb_typeof(p_items) <> 'array' or jsonb_array_length(p_items)=0 then raise exception 'سبد خرید خالی است'; end if;
   perform 1 from public.customers where id=p_customer_id for update;
   if not found then raise exception 'مشتری پیدا نشد'; end if;
   for v_item in select * from jsonb_array_elements(p_items) loop
@@ -52,16 +78,13 @@ begin
   end loop;
   select least(greatest(balance,0),v_total) into v_wallet_used from public.customers where id=p_customer_id;
   v_remaining := v_total-v_wallet_used;
-  if v_remaining>0 and p_remainder_method not in ('cash','card','card_to_card','account') then
-    raise exception 'روش پرداخت باقی مبلغ را انتخاب کنید';
-  end if;
+  if v_remaining>0 and p_remainder_method not in ('cash','card','card_to_card','account') then raise exception 'روش پرداخت باقی مبلغ را انتخاب کنید'; end if;
   if v_remaining>0 and p_remainder_method='account' then v_debt_added := v_remaining; end if;
   if v_remaining>0 and p_remainder_method='cash' then v_cash_received := v_remaining; end if;
   if v_remaining>0 and p_remainder_method='card' then v_card_received := v_remaining; end if;
-  if v_remaining>0 and p_remainder_method='card_to_card' then v_card_to_card_received := v_remaining; end if;
+  if v_remaining>0 and p_remainder_method='card_to_card' then v_transfer_received := v_remaining; end if;
   insert into public.sales(customer_id,total,created_by,debt_amount,cash_received,card_received,card_to_card_received)
-    values(p_customer_id,v_total,auth.uid(),v_debt_added,v_cash_received,v_card_received,v_card_to_card_received)
-    returning id into v_sale;
+    values(p_customer_id,v_total,auth.uid(),v_debt_added,v_cash_received,v_card_received,v_transfer_received) returning id into v_sale;
   for v_item in select * from jsonb_array_elements(p_items) loop
     v_qty := (v_item->>'quantity')::integer;
     select * into v_product from public.menu_items where id=(v_item->>'product_id')::uuid and active=true;
@@ -74,8 +97,7 @@ begin
     insert into public.sale_items(sale_id,product_id,product_name,unit_price,quantity,line_total)
       values(v_sale,v_product.id,v_product.name,v_product.price,v_qty,v_line);
   end loop;
-  update public.customers set balance=balance-v_wallet_used-v_debt_added
-    where id=p_customer_id returning balance into v_balance;
+  update public.customers set balance=balance-v_wallet_used-v_debt_added where id=p_customer_id returning balance into v_balance;
   if v_wallet_used>0 then
     insert into public.wallet_transactions(customer_id,type,amount,payment_method,description,created_by)
       values(p_customer_id,'sale',-v_wallet_used,'account','کسر از شارژ بابت خرید · فاکتور '||v_sale,auth.uid());
@@ -91,5 +113,7 @@ end; $$;
 
 revoke all on function public.delfaro_wallet_topup(uuid,numeric,text,text) from public;
 grant execute on function public.delfaro_wallet_topup(uuid,numeric,text,text) to authenticated;
+revoke all on function public.delfaro_edit_topup(uuid,numeric,text,text) from public;
+grant execute on function public.delfaro_edit_topup(uuid,numeric,text,text) to authenticated;
 revoke all on function public.delfaro_create_sale(uuid,jsonb,text) from public;
 grant execute on function public.delfaro_create_sale(uuid,jsonb,text) to authenticated;
