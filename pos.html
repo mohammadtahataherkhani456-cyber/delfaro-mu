@@ -130,7 +130,7 @@ async function loadTopups(){
 $('topupAdminPanel').classList.remove('hidden');
 const {data,error}=await sb.from('wallet_transactions').select('id,customer_id,amount,payment_method,description,created_at,customers(name)').eq('type','topup').not('description','ilike','%تسویه بدهی%').order('created_at',{ascending:false}).limit(50);
 if(error){$('topupList').textContent='دریافت شارژها ناموفق بود: '+error.message;return}
-$('topupList').innerHTML=(data||[]).map(x=>`<div class="item"><div><b>${esc(x.customers?.name||'مشتری')}</b><small>${jalali(x.created_at)} · ${money(x.amount)} · ${paymentMethodLabel(x.payment_method)} · ${esc(x.description||'')}</small></div><button class="secondary" data-edit-topup="${x.id}" style="max-width:130px">ویرایش شارژ</button></div>`).join('')||'شارژی ثبت نشده است.';
+$('topupList').innerHTML=(data||[]).map(x=>`<div class="item" data-edit-topup="${x.id}" role="button" tabindex="0" style="cursor:pointer"><div><b>${esc(x.customers?.name||'مشتری')}</b><small>${jalali(x.created_at)} · ${money(x.amount)} · ${paymentMethodLabel(x.payment_method)} · ${esc(x.description||'')}</small><small class="good">برای ویرایش، روی نام مشتری یا این ردیف بزنید.</small></div><button type="button" class="secondary" style="max-width:130px;pointer-events:none">ویرایش شارژ</button></div>`).join('')||'شارژی ثبت نشده است.';
 }
 $('topupList').onclick=async e=>{
 const id=e.target.closest('[data-edit-topup]')?.dataset.editTopup;if(!id)return;
