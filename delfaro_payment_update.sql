@@ -159,3 +159,82 @@ create policy "staff read sale items" on public.sale_items
   for select to authenticated using (public.delfaro_staff());
 
 grant select on public.wallet_transactions, public.sales, public.sale_items to authenticated;
+
+
+-- مدیر می‌تواند یک ردیف گردش حساب را حذف کند؛ مانده مشتری هم به‌صورت اتمیک اصلاح می‌شود.
+create or replace function public.delfaro_admin_delete_wallet_transaction(
+  p_transaction_id uuid
+) returns jsonb
+language plpgsql
+security definer
+set search_path=public
+as $$
+declare
+  v_tx public.wallet_transactions%rowtype;
+  v_new_balance numeric(14,0);
+begin
+  if not public.is_delfaro_admin() then
+    raise exception 'فقط مدیر اجازه حذف تراکنش را دارد';
+  end if;
+
+  select * into v_tx
+  from public.wallet_transactions
+  where id=p_transaction_id
+  for update;
+
+  if not found then raise exception 'تراکنش پیدا نشد'; end if;
+
+  perform 1 from public.customers where id=v_tx.customer_id for update;
+  if not found then raise exception 'مشتری پیدا نشد'; end if;
+
+  update public.customers
+    set balance=balance-v_tx.amount
+    where id=v_tx.customer_id
+    returning balance into v_new_balance;
+
+  delete from public.wallet_transactions where id=p_transaction_id;
+
+  return jsonb_build_object('transaction_id',p_transaction_id,'new_balance',v_new_balance);
+end;
+$$;
+
+-- حذف دائمی مشتری و همه سوابق مالی/فروش او فقط برای مدیر.
+create or replace function public.delfaro_admin_delete_customer(
+  p_customer_id uuid
+) returns jsonb
+language plpgsql
+security definer
+set search_path=public
+as $$
+declare
+  v_name text;
+  v_sales_count integer;
+  v_tx_count integer;
+begin
+  if not public.is_delfaro_admin() then
+    raise exception 'فقط مدیر اجازه حذف دائمی مشتری را دارد';
+  end if;
+
+  select name into v_name
+  from public.customers
+  where id=p_customer_id
+  for update;
+
+  if not found then raise exception 'مشتری پیدا نشد'; end if;
+
+  select count(*) into v_sales_count from public.sales where customer_id=p_customer_id;
+  select count(*) into v_tx_count from public.wallet_transactions where customer_id=p_customer_id;
+
+  delete from public.wallet_transactions where customer_id=p_customer_id;
+  delete from public.sales where customer_id=p_customer_id;
+  delete from public.customers where id=p_customer_id;
+
+  return jsonb_build_object('customer_id',p_customer_id,'deleted_name',v_name,
+    'deleted_sales',v_sales_count,'deleted_transactions',v_tx_count);
+end;
+$$;
+
+revoke all on function public.delfaro_admin_delete_wallet_transaction(uuid) from public;
+grant execute on function public.delfaro_admin_delete_wallet_transaction(uuid) to authenticated;
+revoke all on function public.delfaro_admin_delete_customer(uuid) from public;
+grant execute on function public.delfaro_admin_delete_customer(uuid) to authenticated;
