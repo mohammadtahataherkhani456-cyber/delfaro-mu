@@ -40,8 +40,9 @@ const money=n=>Number(n||0).toLocaleString('fa-IR')+' '+currency;
 function render(){
  const cats=['همه',...new Set(items.map(x=>x.category).filter(Boolean))];
  catsEl.innerHTML=cats.map(c=>`<button class="chip ${category===c?'active':''}" data-cat="${esc(c)}">${esc(c)}</button>`).join('');
- const q=search.value.trim().toLowerCase();
- const rows=items.filter(x=>(category==='همه'||x.category===category)&&(!q||(x.name+' '+(x.description||'')+' '+x.category).toLowerCase().includes(q)));
+ const normalize=s=>String(s||'').normalize('NFKC').replace(/[يى]/g,'ی').replace(/ك/g,'ک').toLocaleLowerCase('fa').trim();
+ const q=normalize(search.value);
+ const rows=items.filter(x=>(category==='همه'||x.category===category)&&(!q||normalize([x.name,x.description,x.category].join(' ')).includes(q)));
  grid.innerHTML=rows.length?rows.map(x=>`<article class="item"><div class="photo">${x.image_url?`<img loading="lazy" src="${esc(x.image_url)}" alt="${esc(x.name)}">`:'<span>DELFARO</span>'}</div><div class="itembody"><div class="itemtop"><h3>${esc(x.name)}</h3><span class="price">${money(x.price)}</span></div><p class="desc">${esc(x.description||'')}</p></div></article>`).join(''):'<div class="empty">در این دسته‌بندی آیتمی ثبت نشده است.</div>';
 }
 catsEl.addEventListener('click',e=>{const b=e.target.closest('[data-cat]');if(b){category=b.dataset.cat;render();}});
