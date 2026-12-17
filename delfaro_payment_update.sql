@@ -36,7 +36,7 @@ create or replace function public.delfaro_edit_topup(
 ) returns jsonb language plpgsql security definer set search_path=public as $$
 declare v_tx public.wallet_transactions%rowtype; v_delta numeric(14,0);
 begin
-  if not public.is_delfaro_admin() then raise exception 'فقط مدیر می‌تواند شارژ را ویرایش کند'; end if;
+  if not public.delfaro_staff() then raise exception 'فقط کارکنان مجاز می‌توانند شارژ را ویرایش کنند'; end if;
   if p_amount is null or p_amount <= 0 then raise exception 'مبلغ شارژ نامعتبر است'; end if;
   if p_method not in ('cash','card','card_to_card') then raise exception 'روش پرداخت نامعتبر است'; end if;
   select * into v_tx from public.wallet_transactions
